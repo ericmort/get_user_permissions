@@ -2,6 +2,7 @@
 import subprocess
 import json
 import requests
+import argparse
 
 GRAPH = "https://graph.microsoft.com"
 API = GRAPH + "/v1.0"
@@ -63,13 +64,15 @@ def get_eligible_pim_roles(user_id, token):
         return []
 
 
-def get_group_rbac_assignments(group_id):
+def get_group_rbac_assignments(group_id, subscription_id=None, management_group_id=None):
     """Uses az CLI for RBAC assignments (Graph cannot do this)."""
     try:
-        out = subprocess.check_output(
-            ["az", "role", "assignment", "list", "--assignee", group_id],
-            text=True
-        )
+        cmd = ["az", "role", "assignment", "list", "--assignee", group_id]
+        if subscription_id:
+            cmd.extend(["--subscription", subscription_id])
+        if management_group_id:
+            cmd.extend(["--scope", f"/providers/Microsoft.Management/managementGroups/{management_group_id}"])
+        out = subprocess.check_output(cmd, text=True)
         return json.loads(out)
     except subprocess.CalledProcessError:
         print(f"Failed to get RBAC assignments for group {group_id}")
@@ -99,6 +102,24 @@ def classify_group(grp):
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        description="Get user permissions including groups, PIM, RBAC, and app roles."
+    )
+    parser.add_argument(
+        "--subscription-id",
+        type=str,
+        default=None,
+        help="Azure subscription ID to filter RBAC role assignments (optional)"
+    )
+
+    parser.add_argument(
+        "--management-group-id",
+        type=str,
+        default=None,
+        help="Azure management group ID to filter RBAC role assignments (optional)"
+    )
+    args = parser.parse_args()
+
     token = get_cli_token()
     me = get_signed_in_user(token)
     user_id = me["id"]
@@ -122,7 +143,7 @@ def main():
         print(f"Processing group: {name} ({group_id})")
         gtype = classify_group(g)
         app_roles = get_group_app_roles(group_id, token)
-        rbac_roles = get_group_rbac_assignments(group_id)
+        rbac_roles = get_group_rbac_assignments(group_id, args.subscription_id, args.management_group_id)
 
         # Determine PIM-related info
         pim_active = []
